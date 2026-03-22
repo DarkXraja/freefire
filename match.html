@@ -1,0 +1,316 @@
+<!DOCTYPE html><html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Mini Battle Prototype - Player Model</title>
+<style>
+  html,body{height:100%;margin:0;overflow:hidden;font-family:Inter,Arial}
+  canvas{display:block}/* --- Joystick --- */
+#joystick { position:absolute; left:18px; bottom:18px; width:110px; height:110px; border-radius:50%;
+background:rgba(255,255,255,0.06); border:2px solid rgba(255,255,255,0.12);
+touch-action:none; pointer-events:auto; z-index:20; }
+#stick { position:absolute; left:40px; top:40px; width:30px; height:30px; border-radius:50%;
+background:rgba(0,0,0,0.5); pointer-events:none; }
+
+/* --- Nút bắn --- */
+#fireBtn {
+position:absolute; right:18px; bottom:28px;
+width:78px; height:78px;
+border-radius:50%;
+background:url('Free.png') center/cover no-repeat;
+border:none;
+pointer-events:auto;
+z-index:20;
+transition: transform 0.1s ease, filter 0.1s ease;
+}
+#fireBtn:active {
+transform:scale(0.9);
+filter:brightness(1.2);
+}
+
+/* --- Nút chạy --- */
+#runBtn {
+position:absolute; left:38px; bottom:150px;
+width:70px; height:70px;
+border-radius:50%;
+background:url('Speed.png') center/cover no-repeat;
+border:none;
+pointer-events:auto;
+z-index:20;
+transition: transform 0.1s ease, filter 0.1s ease;
+}
+#runBtn.active {
+filter: brightness(1.5);
+transform: scale(1.05);
+}
+
+/* --- Các HUD khác --- */
+#minimap { position:absolute; left:14px; top:14px; width:140px; height:140px; background:rgba(255,255,255,0.06);
+border-radius:8px; border:1px solid rgba(0,0,0,0.2); pointer-events:none; z-index:20; }
+#weaponBox { position:absolute; right:14px; top:14px; width:100px; height:100px; border-radius:8px;
+border:2px solid #fff; background:rgba(0,0,0,0.4); color:#fff;
+display:flex;align-items:center;justify-content:center; font-size:14px; font-weight:600;
+z-index:20; }
+#hpBar { position:absolute; left:50%; bottom:12px; transform:translateX(-50%);
+width:260px; height:20px; background:rgba(0,0,0,0.5);
+border:2px solid #333; border-radius:12px; overflow:hidden; z-index:20; }
+#hpFill { height:100%; width:100%; background:linear-gradient(90deg,#ff3b3b,#ff9a3b); }
+#log { position:absolute; left:50%; transform:translateX(-50%); bottom:120px; color:#fff;
+pointer-events:none; z-index:20; }
+
+#coords {
+position:absolute; right:14px; bottom:14px;
+color:#fff; font-weight:600; white-space:pre-line; z-index:20;
+}
+
+#openDoorBtn {
+position:absolute; left:50%; bottom:180px; transform:translateX(-50%);
+background:rgba(60,180,90,0.95); color:white; padding:14px 28px; border:none;
+border-radius:10px; font-weight:700; font-size:18px;
+display:none; z-index:20;
+}
+</style>
+
+</head>
+<body>
+<canvas id="minimap"></canvas>
+<div id="weaponBox">AK-47</div>
+<div id="hpBar"><div id="hpFill"></div></div>
+<div id="joystick"><div id="stick"></div></div>
+<div id="fireBtn"></div>
+<button id="openDoorBtn">MỞ CỬA</button>
+<div id="log"></div>
+<div id="runBtn"></div>
+<div id="coords"></div><script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script><script>
+// -------------------- Scene setup --------------------
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.1, 1000);
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+renderer.setClearColor(0x87CEEB, 1);
+
+// ground
+const groundGeo = new THREE.PlaneGeometry(500, 500);
+const groundMat = new THREE.MeshStandardMaterial({ color:0x6aa84f, roughness:1 });
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI/2;
+scene.add(ground);
+
+// grid + light
+const grid = new THREE.GridHelper(500, 50, 0x000000, 0x000000);
+grid.material.opacity = 0.06;
+grid.material.transparent = true;
+scene.add(grid);
+scene.add(new THREE.AmbientLight(0x666666, 0.7));
+const sun = new THREE.DirectionalLight(0xffffff, 1.0);
+sun.position.set(50, 120, 30);
+scene.add(sun);
+
+// -------------------- Player setup --------------------
+const player = { pos: new THREE.Vector3(0, 1.0, 0), yaw: 0, pitch: 0, hp: 100 };
+let moveSpeed = 0.1; 
+let isRunning = false; 
+
+const playerGroup = new THREE.Group();
+const bodyGeo = new THREE.CylinderGeometry(0.35, 0.35, 1.2, 8);
+const bodyMat = new THREE.MeshStandardMaterial({ color:0x3366ff });
+const body = new THREE.Mesh(bodyGeo, bodyMat);
+body.position.y = 1.0; playerGroup.add(body);
+
+const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 16),
+  new THREE.MeshStandardMaterial({ color:0x99ccff }));
+head.position.set(0, 1.8, 0); playerGroup.add(head);
+
+function makeLimb(x,y,z,rotZ,color){
+  const g = new THREE.CylinderGeometry(0.1,0.1,0.8,8);
+  const m = new THREE.MeshStandardMaterial({ color });
+  const limb = new THREE.Mesh(g,m);
+  limb.position.set(x,y,z); limb.rotation.z = rotZ;
+  return limb;
+}
+playerGroup.add(makeLimb(-0.45,1.1,0,Math.PI/8,0x3366ff));
+playerGroup.add(makeLimb(0.45,1.1,0,-Math.PI/8,0x3366ff));
+playerGroup.add(makeLimb(-0.2,0,0,0,0x224499));
+playerGroup.add(makeLimb(0.2,0,0,0,0x224499));
+scene.add(playerGroup);
+
+// -------------------- Nhân bản nhân vật tại X:31.21 Y:1.0 Z:-24.05 --------------------
+const clonePos = new THREE.Vector3(31.21, 1.0, -24.05);
+const playerClone = playerGroup.clone(true);
+playerClone.position.copy(clonePos);
+playerClone.rotation.y = player.yaw;
+scene.add(playerClone);
+
+// -------------------- Simple House --------------------
+const houseGroup = new THREE.Group();
+const wallMat = new THREE.MeshStandardMaterial({ color:0xbfa47a, side:THREE.DoubleSide });
+const house = new THREE.Mesh(new THREE.BoxGeometry(10,5,10), wallMat);
+house.position.y = 2.5;
+houseGroup.add(house);
+
+const doorGeo = new THREE.BoxGeometry(2,4,0.2);
+const doorMat = new THREE.MeshStandardMaterial({ color:0x5c3b1e });
+const door = new THREE.Mesh(doorGeo, doorMat);
+door.position.set(0, 2, 5.1);
+houseGroup.add(door);
+
+houseGroup.position.set(15,0,0);
+scene.add(houseGroup);
+let doorOpen = false;
+
+// -------------------- Enemies --------------------
+const enemies = [];
+function spawnEnemy(x,z){
+  const g = new THREE.BoxGeometry(0.8,1.6,0.5);
+  const m = new THREE.MeshStandardMaterial({ color:0xff6666 });
+  const mesh = new THREE.Mesh(g,m);
+  mesh.position.set(x,0.8,z);
+  scene.add(mesh);
+  enemies.push({ mesh, pos: mesh.position, hp:40 });
+}
+for(let i=0;i<6;i++) spawnEnemy((Math.random()-0.5)*50,(Math.random()-0.5)*50);
+
+// -------------------- Controls --------------------
+let touching=false,lastX=0,lastY=0;
+document.addEventListener('touchstart',e=>{
+  if(e.touches.length===1){ touching=true; lastX=e.touches[0].clientX; lastY=e.touches[0].clientY;}
+},{passive:true});
+document.addEventListener('touchmove',e=>{
+  if(!touching||e.touches.length!==1)return;
+  const dx=e.touches[0].clientX-lastX;
+  const dy=e.touches[0].clientY-lastY;
+  lastX=e.touches[0].clientX; lastY=e.touches[0].clientY;
+  player.yaw-=dx*0.0045; player.pitch-=dy*0.0045;
+  player.pitch=Math.max(-Math.PI/3,Math.min(Math.PI/3,player.pitch));
+},{passive:true});
+document.addEventListener('touchend',()=>touching=false);
+
+const joystick=document.getElementById('joystick');
+const stick=document.getElementById('stick');
+let joyX=0,joyY=0;
+joystick.addEventListener('touchmove',e=>{
+  e.preventDefault();
+  const rect=joystick.getBoundingClientRect();
+  const t=e.touches[0];
+  const x=t.clientX-rect.left-rect.width/2;
+  const y=t.clientY-rect.top-rect.height/2;
+  const dist=Math.min(Math.sqrt(x*x+y*y),rect.width/2-6);
+  const ang=Math.atan2(y,x);
+  joyX=Math.cos(ang)*dist/(rect.width/2);
+  joyY=Math.sin(ang)*dist/(rect.height/2);
+  stick.style.left=(rect.width/2+joyX*rect.width/2-stick.offsetWidth/2)+'px';
+  stick.style.top=(rect.height/2+joyY*rect.height/2-stick.offsetHeight/2)+'px';
+},{passive:false});
+joystick.addEventListener('touchend',()=>{joyX=0;joyY=0;stick.style.left='40px';stick.style.top='40px';});
+
+// -------------------- Shooting --------------------
+const fireBtn=document.getElementById('fireBtn');
+fireBtn.addEventListener('touchstart',e=>{e.preventDefault();shoot();},{passive:false});
+const raycaster=new THREE.Raycaster();
+function shoot(){
+  const dir=new THREE.Vector3();
+  camera.getWorldDirection(dir);
+  raycaster.set(camera.position,dir);
+  const hits=raycaster.intersectObjects(enemies.map(e=>e.mesh),false);
+  if(hits.length>0 && hits[0].distance<120){
+    const en=enemies.find(x=>x.mesh===hits[0].object);
+    if(en){en.hp-=20; if(en.hp<=0){scene.remove(en.mesh);enemies.splice(enemies.indexOf(en),1); showLog('Enemy down');}}
+  }
+}
+
+// -------------------- Door button --------------------
+const openBtn=document.getElementById('openDoorBtn');
+openBtn.addEventListener('click',()=>{
+  doorOpen=!doorOpen;
+  showLog(doorOpen?'Cửa mở ra':'Cửa đóng lại');
+});
+
+// -------------------- Run Button --------------------
+const runBtn=document.getElementById('runBtn');
+runBtn.addEventListener('click',()=>{
+  isRunning=!isRunning;
+  runBtn.classList.toggle('active',isRunning);
+  showLog(isRunning?'Đang chạy về phía trước':'Dừng lại');
+});
+
+// -------------------- Minimap --------------------
+const mm=document.getElementById('minimap');
+mm.width=mm.clientWidth*devicePixelRatio;
+mm.height=mm.clientHeight*devicePixelRatio;
+const mmCtx=mm.getContext('2d');
+function drawMinimap(){
+  const w=mm.width,h=mm.height;
+  mmCtx.clearRect(0,0,w,h);
+  mmCtx.fillStyle='rgba(0,0,0,0.2)';
+  mmCtx.fillRect(0,0,w,h);
+  mmCtx.translate(w/2,h/2);
+  mmCtx.rotate(-player.yaw);
+  mmCtx.fillStyle='white';
+  mmCtx.beginPath();mmCtx.moveTo(8,0);mmCtx.lineTo(-6,5);mmCtx.lineTo(-6,-5);mmCtx.closePath();mmCtx.fill();
+  mmCtx.rotate(player.yaw);
+  for(const e of enemies){
+    const dx=(e.pos.x-player.pos.x)*3;
+    const dz=(e.pos.z-player.pos.z)*3;
+    mmCtx.fillStyle='red';mmCtx.fillRect(dx-2,dz-2,4,4);
+  }
+  mmCtx.setTransform(1,0,0,1,0,0);
+}
+
+// -------------------- Game loop --------------------
+function animate(){
+  camera.rotation.order='YXZ';
+  playerGroup.rotation.y = player.yaw;
+
+  // góc nhìn
+  camera.rotation.x = player.pitch;
+  camera.rotation.y = player.yaw;
+
+  // hướng di chuyển
+  const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+  const right   = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
+
+  if (isRunning) {
+    player.pos.addScaledVector(forward, 0.2); 
+  } else {
+    player.pos.addScaledVector(forward, joyY * moveSpeed);
+    player.pos.addScaledVector(right, joyX * moveSpeed);
+  }
+
+  playerGroup.position.copy(player.pos);
+
+  // camera phía sau
+  const camOffset = new THREE.Vector3(0, 2.5, 5);
+  camOffset.applyAxisAngle(new THREE.Vector3(0,1,0), player.yaw);
+  camera.position.copy(player.pos.clone().add(camOffset));
+
+  const targetRot = doorOpen ? Math.PI/2 : 0;
+  door.rotation.y += (targetRot - door.rotation.y) * 0.1;
+
+  const doorWorld = door.getWorldPosition(new THREE.Vector3());
+  const dist = doorWorld.distanceTo(player.pos);
+  openBtn.style.display = dist < 3 ? 'block' : 'none';
+
+  drawMinimap();
+
+  // Hiển thị tọa độ
+  const coordsDiv = document.getElementById('coords');
+  coordsDiv.innerText = `X: ${player.pos.x.toFixed(2)}\nY: ${player.pos.y.toFixed(2)}\nZ: ${player.pos.z.toFixed(2)}`;
+
+  renderer.render(scene,camera);
+  requestAnimationFrame(animate);
+}
+animate();
+
+// -------------------- Helpers --------------------
+function showLog(txt){
+  const log=document.getElementById('log');
+  log.innerText=txt;setTimeout(()=>{if(log.innerText===txt)log.innerText='';},1200);
+}
+function updateHPBar(val){
+  document.getElementById('hpFill').style.width=Math.max(0,val)+'%';
+}
+updateHPBar(player.hp);
+</script></body>
+</html>
